@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* **Bend curves more gently near an end** (#1147). With the Selection tool, a line bends
+  less when grabbed near an end than in the middle. Smooth points move with the curve
+  on drawings and motion paths.
+
 ## 0.4.1 (2026-12-30)
 
 * **Linux RPM packages use the installed local ArtCraft repository signing key** (#1159). Installing a release `.rpm` now configures `artcraft.repo` to point `gpgkey` at `/etc/pki/rpm-gpg/RPM-GPG-KEY-artcraft` (matching ArtCraft Launcher) and re-verifies the local key file before publishing the repository or refreshing dnf metadata.

@@ -36,17 +36,6 @@ pub fn transform(c: &Cubic, m: &Affine) -> Cubic {
     c.map(|p| m.apply(p))
 }
 
-/// `c` with its point at `t` moved by `d` and its ends kept: both control points move alike
-/// and carry that point, as [`Path::bend_segment`] does.
-pub fn bend(c: &Cubic, t: f32, d: Vec2) -> Option<Cubic> {
-    let mut p = Path::new();
-    p.move_to(c[0]).cubic_to(c[1], c[2], c[3]);
-    if !p.bend_segment(1, t, d) {
-        return None;
-    }
-    segment_cubic(&p, 1).filter(|b| b.iter().all(|q| q.is_finite()))
-}
-
 fn split(c: &Cubic, t: f32) -> (Cubic, Cubic) {
     let (a, b, d) = (c[0].lerp(c[1], t), c[1].lerp(c[2], t), c[2].lerp(c[3], t));
     let (e, f) = (a.lerp(b, t), b.lerp(d, t));
@@ -509,23 +498,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bent_edge_passes_through_the_dragged_point_and_keeps_its_ends() {
-        let c = line((0.0, 0.0), (90.0, 0.0));
-        let Some(b) = bend(&c, 0.5, Vec2::new(0.0, 30.0)) else { panic!("no bend") };
-        assert_eq!((b[0], b[3]), (c[0], c[3]));
-        assert!(cubic_point(&b, 0.5).distance(Vec2::new(45.0, 30.0)) < 1e-3, "{:?}", cubic_point(&b, 0.5));
-        // Off centre too: the grabbed point goes exactly where the pointer took it.
-        let Some(b) = bend(&c, 0.2, Vec2::new(5.0, -12.0)) else { panic!("no bend") };
-        assert!(cubic_point(&b, 0.2).distance(Vec2::new(23.0, -12.0)) < 1e-3);
-    }
-
-    #[test]
     fn every_copy_of_an_edge_follows_a_bend() {
         // A fill's outline (a rectangle) shares its top edge with a stroke drawn the other way.
         let mut fill = Path::rect(0.0, 0.0, 90.0, 60.0);
         fill.close_explicitly();
         let old = line((90.0, 0.0), (0.0, 0.0));
-        let Some(new) = bend(&old, 0.5, Vec2::new(0.0, -20.0)) else { panic!("no bend") };
+        let mut stroke = Path::line(old[0], old[3]);
+        assert!(stroke.bend_selection(1, 0.5, Vec2::new(0.0, -20.0)));
+        let new = segment_cubic(&stroke, 1).unwrap();
         assert_eq!(follow(&mut fill, &old, &new, 0.2), 1);
         // The top now bulges up through (45, −20); the other sides are untouched.
         let top = fill.cmds.iter().position(|c| matches!(c, PathCmd::CubicTo(..))).and_then(|k| segment_cubic(&fill, k));

@@ -258,7 +258,7 @@ pub enum Drag {
     SnapMove { start: egui::Pos2, applied: egui::Vec2 },
     /// Selection tool: bending segment `cmd` of raw shape `id` at `t` (ADR 0041); the pointer
     /// was at `last` last frame.
-    Bend { id: anicraft_engine::doc::ElementId, cmd: usize, t: f32, last: egui::Pos2 },
+    Bend { id: anicraft_engine::doc::ElementId, cmd: usize, t: f32, start: egui::Pos2, last: egui::Pos2 },
     /// Selection tool: moving a shared corner or end (ADR 0041), now at `at`; `off` is from the
     /// pointer to the point. The points that move are `App::raw_points`.
     RawPoint { at: egui::Pos2, off: egui::Vec2 },
