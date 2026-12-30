@@ -84,9 +84,14 @@ impl Path {
 
     /// Splits segment `cmd` at `t` (de Casteljau), adding an anchor without changing the shape.
     pub fn split_segment(&mut self, cmd: usize, t: f32) -> bool {
-        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { return false };
         let Some(s) = self.segment_start(cmd) else { return false };
-        let Some(&c) = self.cmds.get(cmd) else { return false };
+        self.split_segment_from(cmd, s, t).is_some()
+    }
+
+    /// Split from a known start and return the new anchor.
+    pub(crate) fn split_segment_from(&mut self, cmd: usize, s: Vec2, t: f32) -> Option<Vec2> {
+        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { return None };
+        let c = *self.cmds.get(cmd)?;
         let (first, second) = match c {
             PathCmd::LineTo(p) => (PathCmd::LineTo(s.lerp(p, t)), PathCmd::LineTo(p)),
             PathCmd::QuadTo(c1, p) => {
@@ -100,13 +105,11 @@ impl Path {
                 let m = d.lerp(e, t);
                 (PathCmd::CubicTo(a, d, m), PathCmd::CubicTo(e, c3, p))
             }
-            _ => return false,
+            _ => return None,
         };
-        if let Some(slot) = self.cmds.get_mut(cmd) {
-            *slot = first;
-        }
+        *self.cmds.get_mut(cmd)? = first;
         self.cmds.insert(cmd + 1, second);
-        true
+        self.point(cmd, ANCHOR)
     }
 
     fn is_segment(&self, cmd: usize) -> bool {

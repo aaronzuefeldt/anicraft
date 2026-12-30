@@ -117,11 +117,20 @@ pub fn follow(path: &mut Path, old: &Cubic, new: &Cubic, tol: f32) -> usize {
     }
     let mut changed = 0;
     let mut k = 0;
+    // Pinned replacements keep the endpoints. Carry the pen forward instead
+    // of walking the whole prefix again for each segment.
+    let (mut pen, mut start) = (Vec2::ZERO, Vec2::ZERO);
     while k < path.cmds.len().min(MAX_CMDS) {
-        let Some(s) = segment_cubic(path, k) else {
+        let cmd = &path.cmds[k];
+        let Some(s) = cubic_from(pen, cmd) else {
+            if let PathCmd::MoveTo(p) = *cmd {
+                start = p;
+            }
+            pen = start;
             k += 1;
             continue;
         };
+        pen = s[3];
         if !bounds_meet(&s, old, tol) {
             k += 1;
             continue;
@@ -142,19 +151,25 @@ pub fn follow(path: &mut Path, old: &Cubic, new: &Cubic, tol: f32) -> usize {
         // The edge is a stretch of this (longer) segment: cut it out and replace it.
         let (lo, hi) = (s0.min(s1), s0.max(s1));
         const END: f32 = 1e-4;
-        if hi < 1.0 - END && !path.split_segment(k, hi) {
+        if hi < 1.0 - END {
+            // A split leaves a tail to visit next, starting at the cut.
+            let Some(cut) = path.split_segment_from(k, s[0], hi) else {
+                k += 1;
+                continue;
+            };
+            pen = cut;
+        }
+        let mut begin = s[0];
+        if lo > END && let Some(cut) = path.split_segment_from(k, s[0], lo / hi.max(END)) {
+            begin = cut;
             k += 1;
-            continue;
         }
-        let mid = if lo > END && path.split_segment(k, lo / hi.max(END)) { k + 1 } else { k };
-        if let (Some(m), Some(start)) = (segment_cubic(path, mid), path.segment_start(mid)) {
+        if let Some(c) = path.cmds.get_mut(k) {
             let piece = if s0 <= s1 { *new } else { [new[3], new[2], new[1], new[0]] };
-            if let Some(c) = path.cmds.get_mut(mid) {
-                *c = pinned(&piece, start, m[3]);
-                changed += 1;
-            }
+            *c = pinned(&piece, begin, pen);
+            changed += 1;
         }
-        k = mid + 1;
+        k += 1;
     }
     changed
 }
@@ -495,6 +510,19 @@ mod tests {
     fn line(a: (f32, f32), b: (f32, f32)) -> Cubic {
         let (a, b) = (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1));
         [a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b]
+    }
+
+    #[test]
+    fn follow_finds_repeated_edges_after_splits_and_close() {
+        let old = line((0.0, 0.0), (90.0, 0.0));
+        let new = [old[0], Vec2::new(30.0, 40.0), Vec2::new(60.0, 40.0), old[3]];
+        let mut p = Path::line(Vec2::new(-30.0, 0.0), Vec2::new(120.0, 0.0));
+        p.line_to(old[0]).move_to(old[3]).line_to(Vec2::new(90.0, 60.0)).close().line_to(old[0]);
+        assert_eq!(follow(&mut p, &old, &new, 0.2), 3);
+        for k in [2, 5, 9] {
+            let c = segment_cubic(&p, k).expect("copy of the edge");
+            assert!(cubic_point(&c, 0.5).distance(cubic_point(&new, 0.5)) < 0.01);
+        }
     }
 
     #[test]
