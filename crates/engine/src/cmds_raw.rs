@@ -222,7 +222,9 @@ fn bend_segment(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let old = rawgeom::segment_cubic(&path, cmd).map(|c| rawgeom::transform(&c, &m)).ok_or_else(|| EngineError::Param(format!("no segment {cmd} on this shape")))?;
     let raw = mergeable(el).is_some();
-    let (new, changed) = if d == Vec2::ZERO {
+    // A stationary press never dispatches a drag. During a gesture a zero
+    // total means the pointer returned after moving, so keep recentering.
+    let (new, changed) = if d == Vec2::ZERO && !s.in_gesture() {
         (old, Vec::new())
     } else if raw {
         bend::apply(s, &els, el, old, t, d)?

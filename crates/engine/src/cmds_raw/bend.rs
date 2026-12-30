@@ -58,6 +58,9 @@ pub(super) fn apply(s: &mut Session, els: &[Arc<Element>], el: &Element, old: Cu
         known.push(other);
         Some((known.len() - 1, other.c, false))
     });
+    if d == Vec2::ZERO && edits.iter().all(|e| e.result() == e.original) {
+        return Ok((old, Vec::new()));
+    }
     let mut changed = Vec::new();
     let mut area = Rect::EMPTY;
     for edit in &edits {

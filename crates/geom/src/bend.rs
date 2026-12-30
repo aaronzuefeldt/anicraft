@@ -64,8 +64,8 @@ pub fn bend_edges(
                 edges.push(Bend::new(id, other, control));
                 edges.len() - 1
             });
-            // Re-centre unequal arms at the midpoint of the two implied
-            // quadratic controls, even for a very small nonzero drag.
+            // Once dragging begins this offset persists even on a return
+            // to the press point, where the control displacements vanish.
             let a = c[3 * end];
             let offset = ((c[1 + end] - a) + (other[1 + side] - a)) * 0.75;
             let delta = offset + (edges[i].control + edges[j].control) * 0.5;
@@ -81,7 +81,7 @@ impl Path {
     /// Bend one path without affecting coincident paths or changing anchor indices.
     pub fn bend_selection(&mut self, cmd: usize, t: f32, drag: Vec2) -> bool {
         let Some(c) = segment_cubic(self, cmd) else { return false };
-        if !t.is_finite() || !drag.is_finite() || drag == Vec2::ZERO {
+        if !t.is_finite() || !drag.is_finite() {
             return false;
         }
         let edits = bend_edges(cmd, c, t.clamp(0.0, 1.0), drag, |i, edge, end| {
@@ -94,6 +94,9 @@ impl Path {
         });
         if edits.iter().any(|e| !e.result().iter().all(|p| p.is_finite())) {
             return false;
+        }
+        if drag == Vec2::ZERO && edits.iter().all(|e| e.result() == e.original) {
+            return true;
         }
         for edit in edits {
             let [_, h, k, b] = edit.result();
