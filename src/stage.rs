@@ -800,6 +800,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         crate::bone_tool::drag_to(app, &mut d, c);
         app.drag = d;
     }
+    // Undo or redo can end the gesture while the button is still down.
+    // Without its snapshot, neither preview nor merge belongs to this drag.
+    if matches!(app.drag, Drag::Bend { .. }) && !app.s.in_gesture() {
+        app.raw_touched.clear();
+        app.drag = Drag::None;
+    }
     if resp.dragged() {
         let mut cur = resp.interact_pointer_pos().map(to_stage);
         // A shape's other end snaps too, unless Shift constrains it (ADR 0045).
@@ -6655,6 +6661,26 @@ mod pointer_tests {
         let origin = app.stage_cache.canvas.center() + app.view.pan - size * app.view.zoom * 0.5;
         let zoom = app.view.zoom;
         (app, ctx, move |x, y| origin + vec2(x, y) * zoom)
+    }
+
+    #[test]
+    fn undo_during_a_bend_stops_further_pointer_updates() {
+        let (mut app, ctx, at) = scene();
+        let before = app.s.doc.clone();
+        let p = at(200.0, 100.0);
+        run_frame(&ctx, &mut app, 1.0, vec![Event::PointerMoved(p), button(p, true)]);
+        run_frame(&ctx, &mut app, 1.1, vec![Event::PointerMoved(at(200.0, 80.0))]);
+        run_frame(&ctx, &mut app, 1.2, vec![Event::PointerMoved(at(200.0, 60.0))]);
+        let bent = app.s.doc.clone();
+        assert_ne!(bent, before);
+        run_frame(&ctx, &mut app, 1.3, vec![Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+        assert!(app.s.doc == before, "undo restores the drawing");
+        let q = at(200.0, 40.0);
+        run_frame(&ctx, &mut app, 1.4, vec![Event::PointerMoved(q)]);
+        run_frame(&ctx, &mut app, 1.5, vec![button(q, false)]);
+        assert!(app.s.doc == before, "moving and releasing must not restart the bend");
+        app.s.redo().unwrap();
+        assert!(app.s.doc == bent, "the original bend can still be redone");
     }
 
     #[test]
