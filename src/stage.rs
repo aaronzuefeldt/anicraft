@@ -6677,6 +6677,28 @@ mod pointer_tests {
     }
 
     #[test]
+    fn a_bend_blocks_nudges_until_the_pointer_is_released() {
+        let (mut app, ctx, at) = scene();
+        app.run("draw.rect", json!({"x": 400, "y": 300, "w": 60, "h": 40, "object": true}));
+        app.run("element.pick", json!({"x": 430, "y": 320}));
+        let p = at(200.0, 100.0);
+        run_frame(&ctx, &mut app, 1.0, vec![Event::PointerMoved(p), button(p, true)]);
+        run_frame(&ctx, &mut app, 1.1, vec![Event::PointerMoved(at(200.0, 80.0))]);
+        run_frame(&ctx, &mut app, 1.2, vec![Event::PointerMoved(at(200.0, 60.0))]);
+        assert!(matches!(app.drag, Drag::Bend { .. }) && !app.s.selection.is_empty());
+        let arrow = |pressed| Event::Key { key: Key::ArrowRight, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        let preview = app.s.doc.clone();
+        run_frame(&ctx, &mut app, 1.3, vec![arrow(true)]);
+        assert!(app.s.doc == preview, "a nudge here would be lost on the next preview");
+        let q = at(200.0, 40.0);
+        run_frame(&ctx, &mut app, 1.4, vec![arrow(false), Event::PointerMoved(q)]);
+        run_frame(&ctx, &mut app, 1.5, vec![button(q, false)]);
+        let released = app.s.doc.clone();
+        run_frame(&ctx, &mut app, 1.6, vec![arrow(true)]);
+        assert!(app.s.doc != released, "nudging works again after release");
+    }
+
+    #[test]
     fn undo_during_a_bend_stops_further_pointer_updates() {
         let (mut app, ctx, at) = scene();
         let before = app.s.doc.clone();
