@@ -77,13 +77,10 @@ pub(super) fn apply(s: &mut Session, els: &[Arc<Element>], el: &Element, old: Cu
         let mut path = (*sh.path).clone();
         path.close_explicitly();
         let tol = SNAP / e.transform.mean_scale().max(1e-6);
-        // follow pins the new tips relative to the old anchors. Restore their
+        // follow_all pins the new tips relative to the old anchors. Restore their
         // absolute positions by moving the anchors and attached tips together.
-        let mut hits = 0;
-        for edit in &edits {
-            hits += rawgeom::follow(&mut path, &rawgeom::transform(&edit.original, &inv), &rawgeom::transform(&edit.result(), &inv), tol);
-        }
-        if hits == 0 {
+        let local: Vec<_> = edits.iter().map(|e| (rawgeom::transform(&e.original, &inv), rawgeom::transform(&e.result(), &inv))).collect();
+        if rawgeom::follow_all(&mut path, &local, tol) == 0 {
             continue;
         }
         for (cmd, p) in path.editable_anchors() {

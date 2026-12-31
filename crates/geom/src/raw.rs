@@ -93,6 +93,30 @@ fn bounds_meet(a: &Cubic, b: &Cubic, pad: f32) -> bool {
 /// Where `c` runs along `of`: the parameters on `of` of its two ends, when both ends and three
 /// points between lie within `tol` of it and it is not a single point there.
 fn along(c: &Cubic, of: &Cubic, tol: f32) -> Option<(f32, f32)> {
+    // The seam of a loop is both t=0 and t=1. Search both halves so
+    // nearest cannot discard the right side of a cut near the seam.
+    if of[0] == of[3] {
+        if c.iter().all(|p| *p == c[0]) || of.iter().all(|p| *p == of[0]) {
+            return None;
+        }
+        let (first, second) = split(of, 0.5);
+        let candidates = |p| [nearest(&first, p).0 * 0.5, (1.0 + nearest(&second, p).0) * 0.5];
+        let ends = candidates(c[3]);
+        let mut best = None;
+        for a in candidates(c[0]) {
+            for b in ends {
+                if (a - b).abs() < 1e-4 {
+                    continue;
+                }
+                let piece = sub(of, a, b);
+                let error = piece.iter().zip(c).map(|(p, q)| p.distance(*q)).fold(0.0, f32::max);
+                if error <= tol && best.is_none_or(|(_, _, d)| error < d) {
+                    best = Some((a, b, error));
+                }
+            }
+        }
+        return best.map(|(a, b, _)| (a, b));
+    }
     let (u0, d0) = nearest(of, c[0]);
     let (u1, d1) = nearest(of, c[3]);
     if d0 > tol || d1 > tol || (u1 - u0).abs() < 1e-4 {
@@ -107,16 +131,22 @@ fn pinned(piece: &Cubic, a: Vec2, b: Vec2) -> PathCmd {
     PathCmd::CubicTo(piece[1] + (a - piece[0]), piece[2] + (b - piece[3]), b)
 }
 
-/// Replaces every stretch of `path` that runs along `old` with the same stretch of `new` (the
-/// edge `old` bent into `new`; their ends are the same). A segment lying along part of `old`
-/// takes that part of `new`; a segment that `old` lies along part of is split at `old`'s ends
-/// first. Returns how many segments changed.
+/// Replaces every stretch of `path` that runs along `old` with the same stretch of `new`.
+/// Returns how many segments changed.
 pub fn follow(path: &mut Path, old: &Cubic, new: &Cubic, tol: f32) -> usize {
-    if !(tol.is_finite() && tol > 0.0) || !old.iter().chain(new).all(|p| p.is_finite()) {
+    follow_all(path, &[(*old, *new)], tol)
+}
+
+/// Match all edits against each original segment before writing any of its
+/// replacements. A bent edge can coincide with a neighbour's old position.
+/// Endpoints stay pinned until the caller moves the shared anchors.
+pub fn follow_all(path: &mut Path, edits: &[(Cubic, Cubic)], tol: f32) -> usize {
+    if !(tol.is_finite() && tol > 0.0) || edits.iter().any(|(old, new)| !old.iter().chain(new).all(|p| p.is_finite())) {
         return 0;
     }
     let mut changed = 0;
     let mut k = 0;
+    let mut spans = Vec::new();
     // Pinned replacements keep the endpoints. Carry the pen forward instead
     // of walking the whole prefix again for each segment.
     let (mut pen, mut start) = (Vec2::ZERO, Vec2::ZERO);
@@ -131,45 +161,50 @@ pub fn follow(path: &mut Path, old: &Cubic, new: &Cubic, tol: f32) -> usize {
             continue;
         };
         pen = s[3];
-        if !bounds_meet(&s, old, tol) {
-            k += 1;
-            continue;
+        spans.clear();
+        for (old, new) in edits {
+            if !bounds_meet(&s, old, tol) {
+                continue;
+            }
+            if let Some((u0, u1)) = along(&s, old, tol) {
+                // The whole segment follows this edge, possibly in reverse.
+                spans.clear();
+                spans.push((0.0, 1.0, sub(new, u0, u1)));
+                break;
+            }
+            if let Some((a, b)) = along(old, &s, tol) {
+                let piece = if a < b { *new } else { [new[3], new[2], new[1], new[0]] };
+                spans.push((a.min(b), a.max(b), piece));
+            }
         }
-        if let Some((u0, u1)) = along(&s, old, tol) {
-            // All of this segment is a stretch of the edge.
-            if let Some(c) = path.cmds.get_mut(k) {
-                *c = pinned(&sub(new, u0, u1), s[0], s[3]);
+        // Cut from the end so the unprocessed prefix stays at k. Its
+        // parameter range in the original segment shrinks to [0, limit].
+        spans.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut next = k + 1;
+        let (mut limit, mut end) = (1.0, s[3]);
+        for &(lo, hi, piece) in &spans {
+            const END: f32 = 1e-4;
+            if hi > limit + END || limit <= END {
+                continue;
+            }
+            if hi < limit - END {
+                let Some(cut) = path.split_segment_from(k, s[0], hi / limit) else { break };
+                next += 1;
+                end = cut;
+            }
+            let mut begin = s[0];
+            if lo > END {
+                let Some(cut) = path.split_segment_from(k, s[0], lo / hi) else { break };
+                next += 1;
+                begin = cut;
+            }
+            if let Some(c) = path.cmds.get_mut(k + usize::from(lo > END)) {
+                *c = pinned(&piece, begin, end);
                 changed += 1;
             }
-            k += 1;
-            continue;
+            (limit, end) = (lo, begin);
         }
-        let Some((s0, s1)) = along(old, &s, tol) else {
-            k += 1;
-            continue;
-        };
-        // The edge is a stretch of this (longer) segment: cut it out and replace it.
-        let (lo, hi) = (s0.min(s1), s0.max(s1));
-        const END: f32 = 1e-4;
-        if hi < 1.0 - END {
-            // A split leaves a tail to visit next, starting at the cut.
-            let Some(cut) = path.split_segment_from(k, s[0], hi) else {
-                k += 1;
-                continue;
-            };
-            pen = cut;
-        }
-        let mut begin = s[0];
-        if lo > END && let Some(cut) = path.split_segment_from(k, s[0], lo / hi.max(END)) {
-            begin = cut;
-            k += 1;
-        }
-        if let Some(c) = path.cmds.get_mut(k) {
-            let piece = if s0 <= s1 { *new } else { [new[3], new[2], new[1], new[0]] };
-            *c = pinned(&piece, begin, pen);
-            changed += 1;
-        }
-        k += 1;
+        k = next;
     }
     changed
 }
@@ -510,6 +545,80 @@ mod tests {
     fn line(a: (f32, f32), b: (f32, f32)) -> Cubic {
         let (a, b) = (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1));
         [a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b]
+    }
+
+    #[test]
+    fn follow_matches_a_closed_cubic_in_both_directions() {
+        let a = Vec2::ZERO;
+        let old = [a, Vec2::new(50.0, 80.0), Vec2::new(-40.0, 70.0), a];
+        let new = [a, Vec2::new(55.0, 100.0), Vec2::new(-35.0, 90.0), a];
+        let mut p = Path::new();
+        p.move_to(a).cubic_to(old[1], old[2], a).cubic_to(old[2], old[1], a);
+        // A different loop shares the anchor, but neither handle.
+        p.cubic_to(-old[1], -old[2], a);
+        let other = segment_cubic(&p, 3);
+        assert_eq!(follow(&mut p, &old, &new, 0.2), 2);
+        assert_eq!(segment_cubic(&p, 1), Some(new));
+        assert_eq!(segment_cubic(&p, 2), Some([a, new[2], new[1], a]));
+        assert_eq!(segment_cubic(&p, 3), other);
+    }
+
+    #[test]
+    fn split_loop_copies_follow_the_correct_side_of_the_seam() {
+        let a = Vec2::ZERO;
+        let old = [a, Vec2::new(100.0, 100.0), Vec2::new(-100.0, 100.0), a];
+        let mut path = Path::new();
+        path.move_to(a).cubic_to(old[1], old[2], a);
+        let mut halves = path.clone();
+        assert!(halves.split_segment(1, 0.5));
+        let first = segment_cubic(&halves, 1).unwrap();
+        let second = segment_cubic(&halves, 2).unwrap();
+        let new = [a, Vec2::new(120.0, 100.0), Vec2::new(-120.0, 100.0), a];
+        let (lo, hi) = split(&new, 0.5);
+        // The second half ends at the same point where the first half starts.
+        let mut one = path.clone();
+        assert_eq!(follow(&mut one, &second, &hi, 0.2), 1);
+        assert_eq!(segment_cubic(&one, 1), Some(first));
+        assert_eq!(segment_cubic(&one, 2), Some(hi));
+        for edits in [[(first, lo), (second, hi)], [(second, hi), (first, lo)]] {
+            let mut whole = path.clone();
+            assert_eq!(follow_all(&mut whole, &edits, 0.2), 2);
+            assert_eq!(segment_cubic(&whole, 1), Some(lo));
+            assert_eq!(segment_cubic(&whole, 2), Some(hi));
+        }
+        let reverse = |[a, h, k, b]: Cubic| [b, k, h, a];
+        for (from, to) in [(old, new), (reverse(old), reverse(new))] {
+            let mut copy = halves.clone();
+            assert_eq!(follow(&mut copy, &from, &to, 0.2), 2);
+            assert_eq!(segment_cubic(&copy, 1), Some(lo));
+            assert_eq!(segment_cubic(&copy, 2), Some(hi));
+        }
+    }
+
+    #[test]
+    fn a_cut_near_the_end_of_a_loop_is_distinct_from_the_start() {
+        let a = Vec2::new(11.0, 15.0);
+        let curve = [a, Vec2::new(142.0, 151.0), Vec2::new(-77.0, 71.0), a];
+        let tail = sub(&curve, 0.99, 1.0);
+        let (from, to) = along(&tail, &curve, 0.2).expect("the short tail belongs to the loop");
+        assert!(from < to && from > 0.98);
+    }
+
+    #[test]
+    fn follow_all_splits_one_longer_segment_for_both_edits() {
+        let left = line((0.0, 0.0), (30.0, 0.0));
+        let right = line((90.0, 0.0), (30.0, 0.0));
+        let up = [left[0], Vec2::new(10.0, -20.0), Vec2::new(20.0, -20.0), left[3]];
+        let down = [right[0], Vec2::new(70.0, 40.0), Vec2::new(50.0, 40.0), right[3]];
+        for edits in [[(left, up), (right, down)], [(right, down), (left, up)]] {
+            let mut p = Path::line(Vec2::new(-30.0, 0.0), Vec2::new(120.0, 0.0));
+            assert_eq!(follow_all(&mut p, &edits, 0.2), 2);
+            for (k, expected) in [(2, up), (3, down)] {
+                let c = segment_cubic(&p, k).unwrap();
+                assert!(cubic_point(&c, 0.5).distance(cubic_point(&expected, 0.5)) < 0.01);
+            }
+            assert!(matches!(p.cmds.as_slice(), [PathCmd::MoveTo(_), PathCmd::LineTo(_), _, _, PathCmd::LineTo(_)]));
+        }
     }
 
     #[test]

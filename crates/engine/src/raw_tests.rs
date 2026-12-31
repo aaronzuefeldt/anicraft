@@ -272,6 +272,37 @@ fn bending_an_oval_edge_keeps_its_smooth_ends_smooth() {
 }
 
 #[test]
+fn bending_a_two_arc_loop_keeps_both_arcs_when_one_matches_the_others_old_shape() {
+    let mut s = Session::new(anicraft_doc::Document::default());
+    run(&mut s, "draw.object_drawing", json!({"on": false}));
+    run(&mut s, "draw.path", json!({"d": "M-100 0 C-100 -100 100 -100 100 0 C100 100 -100 100 -100 0 Z", "stroke": "#000000", "fill": null}));
+    // With the endpoints temporarily pinned, the bent upper arc coincides
+    // exactly with the lower arc before the latter's handles are updated.
+    let bend = run(&mut s, "path.bend_segment", json!({"x": 0, "y": -75, "dx": 0, "dy": 300, "merge": false}));
+    let y = bend["y"].as_f64().unwrap() as f32;
+    for release in [false, true] {
+        if release {
+            run(&mut s, "raw.merge", json!({"ids": bend["changed"]}));
+        }
+        let points: Vec<_> = raw(&s).iter().flat_map(|e| polylines(e)).flat_map(|pl| pl.points).collect();
+        assert!(points.iter().any(|p| p.distance(Vec2::new(0.0, y)) < 0.01), "the stored arc reaches the reported point");
+        assert!(points.iter().any(|p| p.distance(Vec2::new(0.0, y - 150.0)) < 0.01), "the opposite arc stays distinct");
+    }
+}
+
+#[test]
+fn a_raw_cubic_can_still_bend_after_its_ends_meet() {
+    let mut s = Session::new(anicraft_doc::Document::default());
+    run(&mut s, "draw.object_drawing", json!({"on": false}));
+    run(&mut s, "draw.path", json!({"d": "M0 0 C100 100 200 100 300 0", "stroke": "#000000", "fill": null}));
+    run(&mut s, "raw.move_point", json!({"x": 300, "y": 0, "to_x": 0, "to_y": 0, "merge": false}));
+    let id = raw(&s)[0].id.0;
+    run(&mut s, "path.bend_segment", json!({"id": id, "cmd": 1, "t": 0.5, "x": 0, "y": 75, "dx": 0, "dy": 10, "merge": false}));
+    let curves = polylines(&raw(&s)[0]);
+    assert!(curves.iter().flat_map(|pl| &pl.points).any(|p| p.distance(Vec2::new(0.0, 85.0)) < 0.01));
+}
+
+#[test]
 fn bending_a_rectangle_side_keeps_its_corners() {
     let mut s = rect_session();
     run(&mut s, "path.bend_segment", json!({"x": 50, "y": 0, "dx": 0, "dy": -30}));
