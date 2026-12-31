@@ -122,8 +122,16 @@ fn along(c: &Cubic, of: &Cubic, tol: f32) -> Option<(f32, f32)> {
     if c == of {
         return Some((0.0, 1.0));
     }
-    if *c == [of[3], of[2], of[1], of[0]] {
+    let reversed = [of[3], of[2], of[1], of[0]];
+    if *c == reversed {
         return Some((1.0, 0.0));
+    }
+    // A round trip through stage space can shift a copy slightly. If both
+    // directions fit on a short edge, take the closer control polygon.
+    let error = |other: &Cubic| c.iter().zip(other).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+    let (forward, backward) = (error(of), error(&reversed));
+    if forward.min(backward) <= tol {
+        return Some(if forward <= backward { (0.0, 1.0) } else { (1.0, 0.0) });
     }
     let (u0, d0) = nearest(of, c[0]);
     let (u1, d1) = nearest(of, c[3]);
@@ -570,6 +578,23 @@ mod tests {
     fn line(a: (f32, f32), b: (f32, f32)) -> Cubic {
         let (a, b) = (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1));
         [a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b]
+    }
+
+    #[test]
+    fn a_round_trip_through_stage_space_keeps_the_whole_bend() {
+        let mut path = Path::from_svg("M0 0 C300 0 -200 0 100 0 C-200 0 300 0 0 0").unwrap();
+        let old = segment_cubic(&path, 1).unwrap();
+        let m = Affine::translate(10.0, 0.0).mul(&Affine::scale(1.1, 1.0));
+        let stage = transform(&old, &m);
+        let inv = m.inverse().unwrap();
+        let mut bent = stage;
+        bent[1].y += 40.0;
+        bent[2].y += 40.0;
+        follow(&mut path, &transform(&stage, &inv), &transform(&bent, &inv), 0.2);
+        for cmd in [1, 2] {
+            let actual = transform(&segment_cubic(&path, cmd).unwrap(), &m);
+            assert!(cubic_point(&actual, 0.5).distance(cubic_point(&bent, 0.5)) < 0.01);
+        }
     }
 
     #[test]

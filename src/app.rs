@@ -5059,7 +5059,8 @@ impl App {
                 } else if on_timeline && matches!(k, Key::ArrowUp | Key::ArrowDown) && i.consume_key(Modifiers::SHIFT, k) {
                     // Shift+Up/Down: one more layer selected, or one fewer (#512).
                     layer_extend += if k == Key::ArrowUp { -1 } else { 1 };
-                } else if i.key_pressed(k) && !i.modifiers.command {
+                } else if i.key_pressed(k) && !i.modifiers.command && !matches!(self.drag, Drag::Bend { .. }) {
+                    // The next bend preview would restore the snapshot and discard a nudge.
                     nudge += d;
                 }
             }
