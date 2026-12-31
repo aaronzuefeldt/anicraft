@@ -117,6 +117,14 @@ fn along(c: &Cubic, of: &Cubic, tol: f32) -> Option<(f32, f32)> {
         }
         return best.map(|(a, b, _)| (a, b));
     }
+    // A cubic may pass through its end earlier. A full copy is unambiguous
+    // even when nearest would pick that earlier parameter.
+    if c == of {
+        return Some((0.0, 1.0));
+    }
+    if *c == [of[3], of[2], of[1], of[0]] {
+        return Some((1.0, 0.0));
+    }
     let (u0, d0) = nearest(of, c[0]);
     let (u1, d1) = nearest(of, c[3]);
     // Even a tiny parameter interval can span a visible edge on a long path.
@@ -562,6 +570,19 @@ mod tests {
     fn line(a: (f32, f32), b: (f32, f32)) -> Cubic {
         let (a, b) = (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1));
         [a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b]
+    }
+
+    #[test]
+    fn a_cubic_that_revisits_its_end_follows_the_whole_bend() {
+        // The end also lies at t=1/4, so its nearest parameter is ambiguous.
+        let old = [Vec2::ZERO, Vec2::new(300.0, 0.0), Vec2::new(-200.0, 0.0), Vec2::new(100.0, 0.0)];
+        let lift = Vec2::new(0.0, 40.0);
+        let new = [old[0], old[1] + lift, old[2] + lift, old[3]];
+        let mut p = Path::new();
+        p.move_to(old[0]).cubic_to(old[1], old[2], old[3]).cubic_to(old[2], old[1], old[0]);
+        follow(&mut p, &old, &new, 0.2);
+        assert_eq!(segment_cubic(&p, 1), Some(new));
+        assert_eq!(segment_cubic(&p, 2), Some([new[3], new[2], new[1], new[0]]));
     }
 
     #[test]
