@@ -105,7 +105,7 @@ fn along(c: &Cubic, of: &Cubic, tol: f32) -> Option<(f32, f32)> {
         let mut best = None;
         for a in candidates(c[0]) {
             for b in ends {
-                if (a - b).abs() < 1e-4 {
+                if a == b {
                     continue;
                 }
                 let piece = sub(of, a, b);
@@ -119,10 +119,21 @@ fn along(c: &Cubic, of: &Cubic, tol: f32) -> Option<(f32, f32)> {
     }
     let (u0, d0) = nearest(of, c[0]);
     let (u1, d1) = nearest(of, c[3]);
-    if d0 > tol || d1 > tol || (u1 - u0).abs() < 1e-4 {
+    // Even a tiny parameter interval can span a visible edge on a long path.
+    if d0 > tol || d1 > tol || u0 == u1 {
         return None;
     }
     [0.25, 0.5, 0.75].iter().all(|&t| nearest(of, cubic_point(c, t)).1 <= tol).then_some((u0, u1))
+}
+
+/// The control polygon bounds the length of the actual stretch, even on a
+/// loop where the endpoints alone can be arbitrarily close together.
+fn within_snap(c: &Cubic, a: f32, b: f32, tol: f32) -> bool {
+    if a == b {
+        return true;
+    }
+    let [p, h, k, q] = sub(c, a, b);
+    p.distance(h) + h.distance(k) + k.distance(q) <= tol
 }
 
 /// `piece` with its ends moved onto `a` and `b`, the handles moving with them (the anchors of a
@@ -183,22 +194,28 @@ pub fn follow_all(path: &mut Path, edits: &[(Cubic, Cubic)], tol: f32) -> usize 
         let mut next = k + 1;
         let (mut limit, mut end) = (1.0, s[3]);
         for &(lo, hi, piece) in &spans {
-            const END: f32 = 1e-4;
-            if hi > limit + END || limit <= END {
+            if lo >= limit {
                 continue;
             }
-            if hi < limit - END {
+            // Snap to the end of the remaining prefix before converting
+            // the lower cut to a parameter on that prefix.
+            let hi = if within_snap(&s, hi, limit, tol) { limit } else { hi };
+            if hi > limit {
+                continue;
+            }
+            if hi < limit {
                 let Some(cut) = path.split_segment_from(k, s[0], hi / limit) else { break };
                 next += 1;
                 end = cut;
             }
             let mut begin = s[0];
-            if lo > END {
+            let lo = if within_snap(&s, 0.0, lo, tol) { 0.0 } else { lo };
+            if lo > 0.0 {
                 let Some(cut) = path.split_segment_from(k, s[0], lo / hi) else { break };
                 next += 1;
                 begin = cut;
             }
-            if let Some(c) = path.cmds.get_mut(k + usize::from(lo > END)) {
+            if let Some(c) = path.cmds.get_mut(k + usize::from(lo > 0.0)) {
                 *c = pinned(&piece, begin, end);
                 changed += 1;
             }
@@ -602,6 +619,52 @@ mod tests {
         let tail = sub(&curve, 0.99, 1.0);
         let (from, to) = along(&tail, &curve, 0.2).expect("the short tail belongs to the loop");
         assert!(from < to && from > 0.98);
+    }
+
+    #[test]
+    fn short_bends_survive_on_long_shared_segments() {
+        let bend = |x, y, dy| {
+            let old = line((x, 0.0), (y, 0.0));
+            let d = Vec2::new(0.0, dy);
+            (old, [old[0], old[1] + d, old[2] + d, old[3]])
+        };
+        for length in [100_000.0, 1_000_000.0] {
+            for start in [0.0, 200.0] {
+                let short = bend(start, start + 50.0, -20.0);
+                let long = bend(start + 50.0, start + 300.0, 20.0);
+                let mut p = Path::line(Vec2::ZERO, Vec2::new(length, 0.0));
+                assert_eq!(follow_all(&mut p, &[long, short], 0.2), 2);
+                for (_, expected) in [short, long] {
+                    let mid = cubic_point(&expected, 0.5);
+                    assert!((1..p.cmds.len()).filter_map(|k| segment_cubic(&p, k)).any(|c| cubic_point(&c, 0.5).distance(mid) < 0.2));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_bend_preserves_both_ends_outside_snap_tolerance() {
+        let old = line((50.0, 0.0), (250.0, 0.0));
+        let new = [old[0], Vec2::new(100.0, 30.0), Vec2::new(200.0, 30.0), old[3]];
+        let far = Vec2::new(1_000_000.0, 0.0);
+        for mut p in [Path::line(Vec2::ZERO, far), Path::line(far, Vec2::ZERO)] {
+            assert_eq!(follow(&mut p, &old, &new, 0.2), 1);
+            assert!(matches!(p.cmds.as_slice(), [PathCmd::MoveTo(_), PathCmd::LineTo(_), PathCmd::CubicTo(..), PathCmd::LineTo(_)]));
+            let bent = segment_cubic(&p, 2).unwrap();
+            assert!(cubic_point(&bent, 0.5).distance(cubic_point(&new, 0.5)) < 0.2);
+        }
+    }
+
+    #[test]
+    fn shared_bend_snaps_by_distance_on_a_slow_curve_start() {
+        let mut p = Path::new();
+        p.move_to(Vec2::ZERO).cubic_to(Vec2::ZERO, Vec2::new(0.0, 1000.0), Vec2::new(1000.0, 1000.0));
+        let curve = segment_cubic(&p, 1).unwrap();
+        let old = sub(&curve, 0.004, 0.5);
+        assert!(old[0].distance(curve[0]) < 0.2);
+        let new = [old[0], old[1] + Vec2::new(20.0, 0.0), old[2], old[3]];
+        assert_eq!(follow(&mut p, &old, &new, 0.2), 1);
+        assert_eq!(p.cmds.len(), 3, "no extra anchor inside the snap tolerance");
     }
 
     #[test]
