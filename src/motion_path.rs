@@ -201,7 +201,21 @@ pub fn dragged(start: &Path, grab: Grab, d: Vec2, alt: bool) -> Path {
     let mut p = start.clone();
     match grab {
         Grab::PullPoint(cmd) => {
+            use anicraft_engine::geom::raw::{Seg, segment_cubic};
             p.pull_point(cmd, d);
+            // Motion paths store lines as cubics with evenly spaced controls.
+            // Only restore that encoding on sides that had it at press time.
+            let (incoming, outgoing) = start.anchor_segments(cmd);
+            for i in [incoming, outgoing].into_iter().flatten() {
+                let Some(c) = segment_cubic(start, i) else { continue };
+                if c[0] != c[3] && c == Seg::line(c[0], c[3]).c
+                    && let Some([a, _, _, b]) = segment_cubic(&p, i)
+                {
+                    let [_, h, k, _] = Seg::line(a, b).c;
+                    p.set_point(i, C1, h);
+                    p.set_point(i, C2, k);
+                }
+            }
         }
         Grab::Anchor(cmd) => {
             p.move_anchor(cmd, d);
@@ -607,6 +621,22 @@ mod tests {
         assert!(a.distance(Vec2::new(100.0, 90.0)) < 1e-3);
         assert!(anicraft_engine::geom::raw::smooth_at(a, moved.point(1, C2).unwrap(), moved.point(2, C1).unwrap()));
         assert_eq!(dragged(&p, Grab::Segment(1, 0.75), Vec2::ZERO, false), p);
+    }
+
+    #[test]
+    fn pulling_a_motion_point_keeps_only_the_line_side_linear() {
+        // The second segment is also flat, but its controls are not those of a line.
+        let source = Path::from_svg("M0 0 L90 0 C90 15 90 75 90 90").unwrap();
+        let path = anicraft_engine::doc::motion_path(&source).unwrap();
+        let d = Vec2::new(30.0, 60.0);
+        let moved = dragged(&path, Grab::PullPoint(1), d, false);
+        let a = moved.point(0, ANCHOR).unwrap();
+        let b = moved.point(1, ANCHOR).unwrap();
+        for t in [0.25, 0.75] {
+            assert!(moved.segment_point(1, t).unwrap().distance(a.lerp(b, t)) < 1e-3);
+        }
+        let delta = moved.point(2, C1).unwrap() - path.point(2, C1).unwrap();
+        assert!((delta * 3.0).distance(d) < 1e-3);
     }
 
     #[test]
