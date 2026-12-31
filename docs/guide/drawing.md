@@ -114,7 +114,8 @@ With the **Selection** tool (**V**) on merged drawing:
 * **Ctrl-drag** (**⌘-drag** on a Mac) a line or the edge of a fill to add a **corner point**
   where you pressed and pull it into a peak: on a straight edge, both sides stay straight.
 * **Drag an unselected corner or end** to move it. Every shape that shares the point moves
-  with it, so the drawing stays joined.
+  with it, so the drawing stays joined. On a curve, the handle at the point turns and
+  changes length as you drag. Use Subselection to move the handle along with the point.
 * **Drag a fill** to move just that fill, without its outline. Drag anything already selected
   to move the whole selection. While you hold the button down, a faint picture stays where the
   artwork began (a copy-drag leaves the original in place and shows none) and the selection box

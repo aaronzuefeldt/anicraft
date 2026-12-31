@@ -371,13 +371,24 @@ impl Path {
     /// Moves anchor `cmd` by `d` with everything attached to it (its other copy on a closed
     /// subpath and both handles), so the curve keeps its shape around the anchor.
     pub fn move_anchor(&mut self, cmd: usize, d: Vec2) -> bool {
+        self.move_anchor_group(cmd, d, d)
+    }
+
+    /// Selection moves a corner or end while keeping each implied quadratic control Q fixed.
+    /// A cubic handle H = (A + 2Q) / 3 follows its anchor A by one third of the drag.
+    /// Native quadratic controls are already outside the anchor group.
+    pub fn pull_point(&mut self, cmd: usize, d: Vec2) -> bool {
+        self.move_anchor_group(cmd, d, d * (1.0 / 3.0))
+    }
+
+    fn move_anchor_group(&mut self, cmd: usize, d: Vec2, handle_delta: Vec2) -> bool {
         if !d.is_finite() {
             return false;
         }
         let mut moved = false;
         for (c, slot) in self.anchor_group(cmd) {
             if let Some(p) = self.point(c, slot) {
-                moved |= self.set_point(c, slot, p + d);
+                moved |= self.set_point(c, slot, p + if slot == ANCHOR { d } else { handle_delta });
             }
         }
         moved
@@ -612,6 +623,28 @@ mod tests {
         assert!(p.segment_point(2, 0.5).unwrap().distance(Vec2::new(50.0, -10.0)) < 1e-3);
         assert!(!p.fit_segment_to_point(0, 0.5, Vec2::new(1.0, 0.0)), "a move is no segment");
         assert!(!p.fit_segment_to_point(1, f32::NAN, Vec2::new(1.0, 0.0)));
+    }
+
+    #[test]
+    fn moving_a_corner_commutes_with_elevating_both_quadratics() {
+        let mut native = Path::from_svg("M0 0 Q30 -60 90 0 Q150 30 0 0 Z").unwrap();
+        let controls = [1, 2].map(|cmd| native.point(cmd, C1).unwrap());
+        let mut cubic = native.clone();
+        cubic.to_cubic(1);
+        cubic.to_cubic(2);
+        let d = Vec2::new(-30.0, 15.0);
+        assert!(cubic.pull_point(2, d));
+        assert!(native.pull_point(0, d));
+        assert_eq!([1, 2].map(|cmd| native.point(cmd, C1).unwrap()), controls);
+        native.to_cubic(1);
+        native.to_cubic(2);
+        for cmd in [1, 2] {
+            let actual = crate::raw::segment_cubic(&cubic, cmd).unwrap();
+            let expected = crate::raw::segment_cubic(&native, cmd).unwrap();
+            for (a, b) in actual.into_iter().zip(expected) {
+                assert!(a.distance(b) < 1e-4, "segment {cmd}: {a:?} vs {b:?}");
+            }
+        }
     }
 
     #[test]

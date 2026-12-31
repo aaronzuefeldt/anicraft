@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **Reshape curves by dragging corners and ends** (#1162). With Selection, each adjacent
+  handle moves one third as far as the point you drag. Subselection still moves the
+  handles the full distance.
+
 * **Bend curves more gently near an end** (#1147). With the Selection tool, a line bends
   less when grabbed near an end than in the middle. Smooth points move with the curve
   on drawings and motion paths.

@@ -35,13 +35,22 @@ pub fn specs() -> Vec<CommandSpec> {
             bend_segment as crate::RunFn,
         ),
         c(
+            "raw.pull_point",
+            "Pull Point",
+            "",
+            None,
+            "{x, y, to_x, to_y, with?: [[x, y], ..], points?: [[id, cmd], ..], snap?, slop?, merge?: bool} like raw.move_point, but moves each adjacent cubic handle one third as far as the corner or end (Selection)",
+            true,
+            |s, p| move_point(s, p, Path::pull_point),
+        ),
+        c(
             "raw.move_point",
             "Move Point",
             "",
             None,
             "{x, y, to_x, to_y, with?: [[x, y], ..], points?: [[id, cmd], ..], snap?, slop?, merge?: bool} moves the corner or end at (x, y), with every raw shape that shares it, to (to_x, to_y), snapped within `snap` to points, lines and fill edges (while Snap to Objects is on); the anchors at `with` move by as much; returns the points to pass on while a drag goes on",
             true,
-            move_point,
+            |s, p| move_point(s, p, Path::move_anchor),
         ),
         c(
             "raw.select_rect",
@@ -453,7 +462,7 @@ fn shared_points(s: &mut Session, positions: &[Vec2], anchors: &[(ElementId, Vec
     Ok(out.into_iter().flatten().collect())
 }
 
-fn move_point(s: &mut Session, p: &Value) -> Result<Value> {
+fn move_point(s: &mut Session, p: &Value, move_anchor: fn(&mut Path, usize, Vec2) -> bool) -> Result<Value> {
     let from = Vec2::new(f32_req(p, "x")?, f32_req(p, "y")?);
     let to = Vec2::new(f32_req(p, "to_x")?, f32_req(p, "to_y")?);
     let radius = opt_f32(p, "snap")?.unwrap_or(0.0).clamp(0.0, 1000.0);
@@ -498,7 +507,7 @@ fn move_point(s: &mut Session, p: &Value) -> Result<Value> {
         let local = inv.apply_vector(d);
         let mut path = (*sh.path).clone();
         for cmd in cmds {
-            if !path.move_anchor(cmd, local) && local.length() > 0.0 {
+            if !move_anchor(&mut path, cmd, local) && local.length() > 0.0 {
                 return Err(EngineError::Param(format!("no point ({}, {cmd}) to move", e.id.0)));
             }
         }

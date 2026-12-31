@@ -2113,7 +2113,7 @@ pub(crate) fn constrain_45(d: egui::Vec2) -> egui::Vec2 {
 /// A shared point's drag, this frame: the point (and everything on it) goes under the pointer,
 /// snapping within 10 screen pixels.
 fn move_raw_point(app: &mut App, c: Pos2, zoom: f32) {
-    let Drag::RawPoint { at, off } = app.drag else { return };
+    let Drag::RawPoint { at, off, fixed_controls } = app.drag else { return };
     let to = c + off;
     if to == at {
         return;
@@ -2122,10 +2122,11 @@ fn move_raw_point(app: &mut App, c: Pos2, zoom: f32) {
     // found every shape's copy of the points, `points` carries them.
     let with: Vec<[f32; 2]> = app.raw_with.iter().map(|q| [q.x, q.y]).collect();
     let p = json!({"x": at.x, "y": at.y, "to_x": to.x, "to_y": to.y, "snap": SNAP_PX / zoom, "points": app.raw_points, "with": with, "merge": false});
-    let Some(v) = app.run("raw.move_point", p) else { return };
+    let command = if fixed_controls { "raw.pull_point" } else { "raw.move_point" };
+    let Some(v) = app.run(command, p) else { return };
     let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
     crate::pathtools::raw_follow(app, Vec2::new(f("x") - at.x, f("y") - at.y), false);
-    app.drag = Drag::RawPoint { at: pos2(f("x"), f("y")), off };
+    app.drag = Drag::RawPoint { at: pos2(f("x"), f("y")), off, fixed_controls };
     app.snap_ring = ring_at(&v);
     if let Some(points) = v.get("points").filter(|p| p.as_array().is_some_and(|a| !a.is_empty())) {
         let ids: Vec<serde_json::Value> = points.as_array().into_iter().flatten().filter_map(|pt| pt.get(0).cloned()).collect();
@@ -2161,7 +2162,7 @@ fn select_press(app: &mut App, sp: Pos2, shift: bool, corner: bool, copy: bool, 
         app.raw_points = serde_json::Value::Null;
         app.raw_with.clear();
         app.raw_touched.clear();
-        Drag::RawPoint { at: pos2(at.x, at.y), off: pos2(at.x, at.y) - sp }
+        Drag::RawPoint { at: pos2(at.x, at.y), off: pos2(at.x, at.y) - sp, fixed_controls: true }
     };
     let grab = if corner {
         app.s.raw_grab(to_v(sp), pick_slop(zoom), GRAB_POINT / zoom)
@@ -2170,7 +2171,7 @@ fn select_press(app: &mut App, sp: Pos2, shift: bool, corner: bool, copy: bool, 
     };
     match grab {
         Some((_, Grab::Point { at })) => {
-            app.s.begin_gesture(tr_noop!("Move Point"));
+            app.s.begin_gesture(tr_noop!("Pull Point"));
             (point_drag(app, at), false)
         }
         Some((layer, Grab::Segment { id, cmd, t, at })) => {
@@ -5846,6 +5847,67 @@ mod draw_tests {
         end_raw_drag(&mut app);
         app.drag = Drag::None;
         app
+    }
+
+    #[test]
+    fn dragging_a_bent_edge_end_keeps_the_control_with_selection_and_the_handle_with_subselection() {
+        let handle = |app: &App, anchor: Vec2| {
+            let ids: Vec<_> = app.s.visible_elements().iter().map(|e| e.id).collect();
+            app.s.raw_points(&ids).handles.into_iter().find(|h| h.anchor.distance(anchor) < 0.01).unwrap().at
+        };
+        for tool in [Tool::Select, Tool::Subselect] {
+            let mut app = drag_top_edge(false);
+            app.tool = tool;
+            let h = handle(&app, Vec2::ZERO);
+            let xf = crate::pathtools::Xf { origin: Pos2::ZERO, zoom: 1.0 };
+            app.drag = if tool == Tool::Select {
+                select_press(&mut app, Pos2::ZERO, false, false, false, 1.0).0
+            } else {
+                crate::pathtools::subselect_drag_start(&mut app, Pos2::ZERO, false, false, xf)
+            };
+            move_raw_point(&mut app, pos2(-15.0, 0.0), 1.0);
+            move_raw_point(&mut app, pos2(-30.0, 0.0), 1.0);
+            end_raw_drag(&mut app);
+            let d = Vec2::new(-30.0, 0.0);
+            let delta = handle(&app, d) - h;
+            let scale = if tool == Tool::Select { 3.0 } else { 1.0 };
+            assert!((delta * scale).distance(d) < 0.01, "{tool:?}: {delta:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_drag_on_a_curve_matches_adding_a_corner_then_dragging_it() {
+        use anicraft_engine::geom::raw::{same_edge, subpaths};
+        let drag = |ctrl: bool| {
+            let mut app = app();
+            app.tool = Tool::Select;
+            app.s.style.object_drawing = false;
+            app.run("draw.path", json!({"d":"M0 0 C30 -40 60 -40 90 0","stroke":"#000000","fill":null}));
+            app.run("edit.deselect", json!({}));
+            let at = pos2(45.0, -30.0);
+            if !ctrl {
+                let p = app.s.execute("raw.add_point", &json!({"x": at.x, "y": at.y})).unwrap();
+                app.s.execute("raw.convert_points", &json!({"points": [[p["x"], p["y"]]], "smooth": false})).unwrap();
+            }
+            app.drag = select_press(&mut app, at, false, ctrl, false, 1.0).0;
+            move_raw_point(&mut app, at + vec2(15.0, -30.0), 1.0);
+            end_raw_drag(&mut app);
+            // A merge can store the two sides in separate strokes.
+            let mut edges = Vec::new();
+            for e in app.s.visible_elements() {
+                let anicraft_engine::doc::ElementKind::Shape(sh) = &e.kind else { panic!("expected a stroke") };
+                for sub in subpaths(&sh.path.transformed(&e.transform)) {
+                    edges.extend(sub.segs);
+                }
+            }
+            edges
+        };
+        let (combined, separate) = (drag(true), drag(false));
+        assert!(combined.len() >= 2, "{combined:?}");
+        assert_eq!(combined.len(), separate.len());
+        for a in combined {
+            assert!(separate.iter().any(|b| same_edge(&a, b, 0.01) || same_edge(&a, &b.reversed(), 0.01)), "{a:?} vs {separate:?}");
+        }
     }
 
     /// #200: Ctrl-drag on an edge makes a corner point with straight sides (Animate); a plain
