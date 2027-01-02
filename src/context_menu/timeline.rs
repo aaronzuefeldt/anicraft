@@ -63,7 +63,10 @@ pub(crate) fn frames(app: &mut App, ui: &mut egui::Ui) {
         if ui.add_enabled_ui(enabled, |ui| menus::ui_item(ui, label, key.unwrap_or(""), None)).inner {
             match item {
                 SelectAll => app.select_all_frames(),
-                Actions => crate::actions_panel::open(app, crate::actions_panel::Tab::Frame),
+                Actions => {
+                    app.actions.symbol = None;
+                    crate::actions_panel::open(app, crate::actions_panel::Tab::Frame);
+                }
                 Envelope => crate::envelope::open(app),
                 Ease => crate::ease_editor::open_here(app),
                 Editor => app.show_panel(crate::dock::Panel::MotionEditor),

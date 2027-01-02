@@ -3337,6 +3337,8 @@ mod tests {
         ctx.enable_accesskit();
         let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some("unused.png".into()));
         app.actions.tab = Tab::Instance;
+        let clip = app.run("library.new_symbol", json!({"kind": "movie_clip", "edit": false})).unwrap();
+        app.actions.symbol = Some(anicraft_engine::doc::SymbolId(clip["symbol"].as_u64().unwrap()));
         let target = 3;
         app.run("timeline.insert_keyframe", json!({"frame": target})).unwrap();
         app.s.set_frame(0);
@@ -3364,6 +3366,7 @@ mod tests {
         assert_eq!(app.s.frame, target, "the Frame tab must edit the right-clicked cell");
         assert!(app.panel_visible(crate::dock::Panel::Actions));
         assert_eq!(app.actions.tab, Tab::Frame);
+        assert_eq!(app.actions.symbol, None, "Actions must follow the clicked timeline");
     }
 
     #[test]

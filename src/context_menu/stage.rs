@@ -51,6 +51,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         background().show(app, ui);
         return;
     }
+    // Stage tweens target the active layer at the playhead. Keep the Timeline
+    // range out of command labels, availability and dispatch while this menu runs.
+    let frame_selection = app.frame_sel.take();
     artwork(&Context::gather(app)).show_with(app, ui, |app, ui, item| {
         match item {
             StageAction::FreeTransform => {
@@ -68,6 +71,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+    app.frame_sel = frame_selection;
 }
 
 fn background() -> Menu {
@@ -173,6 +177,40 @@ mod tests {
         let stage = left_edges(&app);
         assert!((stage[0] - stage[1]).abs() < 1e-4);
         assert!(stage[0] < selection[0]);
+    }
+
+    #[test]
+    fn stage_removes_the_artwork_tween_despite_a_frame_selection_elsewhere() {
+        use egui::{Event, Modifiers, PointerButton};
+        use serde_json::json;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = App::with_context(&ctx, anicraft_engine::Session::default(), Some("unused.png".into()));
+        let plain = app.s.layer;
+        app.run("layer.new", json!({})).unwrap();
+        app.run("draw.rect", json!({"x": 10, "y": 10, "w": 30, "h": 30, "object": true})).unwrap();
+        app.run("timeline.insert_keyframe", json!({"frame": 10})).unwrap();
+        app.s.set_frame(0);
+        app.run("timeline.create_tween", json!({})).unwrap();
+        app.run("edit.select_all", json!({})).unwrap();
+        app.frame_sel = Some(crate::timeline::FrameSel::cell(plain, 0));
+
+        let pass = |app: &mut App, events| {
+            let input = egui::RawInput { events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| show(app, ui));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let tree = pass(&mut app, vec![]);
+        let (_, remove) = tree.nodes.iter().find(|(_, n)| n.label() == Some("Remove Classic Tween")).expect("artwork tween");
+        let bounds = remove.bounds().unwrap();
+        let pos = egui::pos2((bounds.x0 + bounds.x1) as f32, (bounds.y0 + bounds.y1) as f32) * 0.5 / ctx.pixels_per_point();
+        let click = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        pass(&mut app, vec![Event::PointerMoved(pos)]);
+        pass(&mut app, vec![click(true)]);
+        pass(&mut app, vec![click(false)]);
+        assert!(active_tween(&app).is_none());
+        assert_eq!(app.frame_sel.unwrap().head, (plain, 0));
     }
 
     fn commands(c: &Context) -> Vec<&'static str> {
