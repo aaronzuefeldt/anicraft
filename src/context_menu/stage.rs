@@ -53,6 +53,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     // Stage tweens target the active layer at the playhead. Keep the Timeline
     // range out of command labels, availability and dispatch while this menu runs.
+    let restored_stagger = app.restored_stagger;
     let frame_selection = app.frame_sel.take();
     artwork(&Context::gather(app)).show_with(app, ui, |app, ui, item| {
         match item {
@@ -71,7 +72,11 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
-    app.frame_sel = frame_selection;
+    // A history edit can retire a range recovered by Stagger Undo while it
+    // is set aside. Leave any new selection made by the command intact.
+    if app.frame_sel.is_none() && app.restored_stagger == restored_stagger {
+        app.frame_sel = frame_selection;
+    }
 }
 
 fn background() -> Menu {
