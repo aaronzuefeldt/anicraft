@@ -26,7 +26,7 @@ impl Context {
                 facts.exit_to_document = false;
             }
             match &element.kind {
-                ElementKind::Shape(shape) if matches!(shape.fill, Some(Paint::Bitmap { .. })) => facts.bitmaps += 1,
+                ElementKind::Shape(shape) if matches!(shape.fill, Some(Paint::Bitmap { repeat: false, .. })) => facts.bitmaps += 1,
                 ElementKind::Shape(shape) if shape.merge => facts.raw += 1,
                 ElementKind::Shape(_) => facts.objects += 1,
                 ElementKind::Group { .. } => facts.groups += 1,
@@ -223,6 +223,26 @@ mod tests {
             Row::Command(id) | Row::Disabled(id) => Some(id),
             Row::Submenu(..) | Row::Action(_) | Row::Toggle(_) => None,
         }).collect()
+    }
+
+    #[test]
+    fn tiled_bitmap_fill_keeps_the_drawn_shape_menu() {
+        use serde_json::json;
+        let mut app = App::with_context(&egui::Context::default(), anicraft_engine::Session::default(), Some("unused.png".into()));
+        let draw = |app: &mut App| {
+            app.run("draw.rect", json!({"x": 10, "y": 10, "w": 20, "h": 20, "object": true, "fill": "#ff0000"})).unwrap();
+            app.run("edit.select_all", json!({})).unwrap();
+        };
+        draw(&mut app);
+        let bitmap = app.run("modify.convert_to_bitmap", json!({})).unwrap();
+        assert!(commands(&Context::gather(&app)).contains(&"modify.trace_bitmap"));
+
+        app.run("edit.delete", json!({})).unwrap();
+        draw(&mut app);
+        let solid = artwork(&Context::gather(&app));
+        let fill = app.run("paint.set_fill", json!({"type": "bitmap", "bitmap": bitmap["bitmap"]})).unwrap();
+        assert!(fill["changed"].as_u64().unwrap() > 0);
+        assert_eq!(artwork(&Context::gather(&app)), solid);
     }
 
     #[test]
