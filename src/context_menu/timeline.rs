@@ -1,6 +1,6 @@
 //! Timeline context menus (#1031). The timeline resolves the click and keeps
 //! any range containing it before asking for these menus.
-use super::{Menu, Tween, action, active_tween, command, toggle, tween_slot};
+use super::{Menu, Tween, action, active_tween, command, submenu, toggle, tween_slot};
 use crate::app::App;
 use crate::interface::EditorUi as _;
 use crate::{menus, timeline};
@@ -76,6 +76,8 @@ pub(crate) fn frames(app: &mut App, ui: &mut egui::Ui) {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum LayerAction {
+    Opacity(u32),
+    Height(u8),
     Parent,
     Guide,
     Guided,
@@ -104,7 +106,11 @@ fn layer_menu(layer: &Layer, masked: bool, guided: bool) -> Menu<LayerAction> {
             menu.group([toggle(Mask), toggle(Masked)]);
         }
         menu.group([command("layer.new_folder")]);
-        menu.group([action(Parent).when(layer.can_follow())]);
+        menu.group([
+            action(Parent).when(layer.can_follow()),
+            submenu(tr_noop!("Opacity"), [100, 75, 50, 25, 0].map(|percent| toggle(Opacity(percent)))),
+            submenu(tr_noop!("Layer Height"), (1..=anicraft_engine::doc::MAX_LAYER_HEIGHT).map(|rows| toggle(Height(rows)))),
+        ]);
     }
     menu.group([action(Properties)]);
     menu
@@ -115,6 +121,18 @@ pub(crate) fn layer(app: &mut App, ui: &mut egui::Ui, layer: &Layer, index: usiz
     layer_menu(layer, masked, guided).show_with(app, ui, |app, ui, item| {
         let id = layer.id.0;
         match item {
+            Opacity(percent) => {
+                let current = (layer.shown_opacity() * 100.0).round() as u32;
+                if menus::check_item(ui, &format!("{percent} %"), current == percent, true) {
+                    app.run("layer.set_opacity", json!({"layer": id, "opacity": percent}));
+                }
+            }
+            Height(rows) => {
+                let percent = u32::from(rows) * 100;
+                if menus::check_item(ui, &format!("{percent} %"), layer.height() == rows, true) {
+                    app.run("layer.set_height", json!({"layer": id, "height": percent}));
+                }
+            }
             Parent => {
                 ui.submenu(tr!("Parent"), |ui| crate::parenting::menu(app, ui, layer.id));
             }
